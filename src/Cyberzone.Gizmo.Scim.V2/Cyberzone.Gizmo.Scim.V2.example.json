@@ -6,5 +6,6 @@
   "PublicBaseUrl": "",
   "RejectDuplicateEmail": false,
   "DeleteMode": "Disable",
+  "ActiveSyncMode": "OnlyScim",
   "SetRandomPassword": true
 }

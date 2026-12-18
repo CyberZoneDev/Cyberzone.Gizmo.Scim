@@ -24,6 +24,10 @@ internal static class ModuleSettings
         Path.GetDirectoryName(typeof(ModuleSettings).Assembly.Location) ?? AppContext.BaseDirectory,
         typeof(ModuleSettings).Assembly.GetName().Name + ".groups.json"));
 
+    public static ScimBanTracker BanTracker { get; } = new(Path.Combine(
+        Path.GetDirectoryName(typeof(ModuleSettings).Assembly.Location) ?? AppContext.BaseDirectory,
+        typeof(ModuleSettings).Assembly.GetName().Name + ".bans.json"));
+
     /// <summary>
     /// Current settings, or null when the settings file is missing or invalid.
     /// </summary>

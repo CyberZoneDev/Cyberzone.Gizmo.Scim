@@ -1,4 +1,5 @@
 using Cyberzone.Gizmo.Scim.Core.Sync;
+using Cyberzone.Gizmo.Scim.V2.Infrastructure;
 using Gizmo.DAL.Entities;
 using ServerService;
 using SharedLib;
@@ -161,7 +162,11 @@ internal sealed class GizmoV2UserStore : IGizmoUserStore
         _service.UserUpdate(user);
     }
 
-    public void SetDisabled(int id, bool disabled) => _service.UserDisable(id, disabled);
+    public void SetDisabled(int id, bool disabled)
+    {
+        _service.UserDisable(id, disabled);
+        ModuleSettings.BanTracker.Mark(id, disabled);
+    }
 
     public bool HasPassword(int id)
     {
@@ -221,12 +226,26 @@ internal sealed class GizmoV2UserStore : IGizmoUserStore
         cx.UsersMember.AsNoTracking().Where(x =>
             !x.IsDeleted && cx.UserAttribute.Any(a => a.UserId == x.Id && a.AttributeId == linkId));
 
-    private static GizmoUserProfile ToProfile(GizmoDbContext cx, UserMember user, int linkId)
+    private GizmoUserProfile ToProfile(GizmoDbContext cx, UserMember user, int linkId)
     {
         var attributes = (from ua in cx.UserAttribute.AsNoTracking()
             join a in cx.Attributes.AsNoTracking() on ua.AttributeId equals a.Id
             where ua.UserId == user.Id
             select new { ua.AttributeId, a.Name, ua.Value }).ToList();
+
+        if (!user.IsDisabled && ModuleSettings.BanTracker.Contains(user.Id))
+        {
+            // Operator re-enabled the user in Gizmo; clear stale SCIM ban marker without failing read requests.
+            try
+            {
+                ModuleSettings.BanTracker.Mark(user.Id, false);
+            }
+            catch (Exception exception)
+            {
+                _service.LogAddError($"[SCIM] Failed to clear stale ban marker for user {user.Id}.", exception,
+                    LogCategories.Generic);
+            }
+        }
 
         var profile = new GizmoUserProfile
         {
@@ -238,6 +257,7 @@ internal sealed class GizmoV2UserStore : IGizmoUserStore
             LastName = user.LastName,
             MobilePhone = user.MobilePhone,
             IsDisabled = user.IsDisabled,
+            IsDisabledByScim = user.IsDisabled && user.EnableDate is null && ModuleSettings.BanTracker.Contains(user.Id),
             UserGroupId = user.UserGroupId,
             CreatedTime = user.CreatedTime,
             ModifiedTime = user.ModifiedTime,
