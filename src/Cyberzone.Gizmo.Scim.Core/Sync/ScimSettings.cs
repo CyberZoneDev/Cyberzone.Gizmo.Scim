@@ -42,6 +42,12 @@ public sealed class ScimSettings
     public DeleteMode DeleteMode { get; set; } = DeleteMode.Disable;
 
     /// <summary>
+    /// How SCIM "active" maps to Gizmo user bans: OnlyScim (default, preserves operator/external bans),
+    /// Full (unbans any ban on active=true), or Ignore (does not touch bans on user sync).
+    /// </summary>
+    public ActiveSyncMode ActiveSyncMode { get; set; } = ActiveSyncMode.OnlyScim;
+
+    /// <summary>
     /// Give users without a password a random one nobody knows. Gizmo lets a customer without a password
     /// log in with any password, so false leaves synced accounts open to anyone who knows the username.
     /// </summary>
@@ -91,6 +97,16 @@ public sealed class ScimSettings
             {
                 GroupMapping.Parse(rule);
             }
+        }
+
+        if (!Enum.IsDefined(DeleteMode))
+        {
+            throw new InvalidOperationException($"{nameof(DeleteMode)} has invalid value '{DeleteMode}'.");
+        }
+
+        if (!Enum.IsDefined(ActiveSyncMode))
+        {
+            throw new InvalidOperationException($"{nameof(ActiveSyncMode)} has invalid value '{ActiveSyncMode}'.");
         }
     }
 

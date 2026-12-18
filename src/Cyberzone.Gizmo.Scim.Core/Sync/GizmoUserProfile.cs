@@ -22,6 +22,11 @@ public sealed class GizmoUserProfile
 
     public bool IsDisabled { get; set; }
 
+    /// <summary>
+    /// True when the current disabled/banned state was set by SCIM (rather than an operator or external service).
+    /// </summary>
+    public bool IsDisabledByScim { get; set; }
+
     public int UserGroupId { get; set; }
 
     public DateTime? CreatedTime { get; set; }

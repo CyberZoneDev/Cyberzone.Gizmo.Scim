@@ -285,6 +285,112 @@ public class ScimUserServiceTests
         Assert.DoesNotContain(logs, x => x.Contains("ClubInternal"));
     }
 
+    [Fact]
+    public void ActiveSyncMode_OnlyScim_preserves_operator_ban_and_unbans_scim_ban()
+    {
+        // Default mode is OnlyScim.
+        _service.Create(User("ak-1", "john"), BaseUrl);
+        var user = _store.Users.Single();
+        var id = user.Id.ToString();
+
+        // Operator bans the user in Gizmo (IsDisabled=true, IsDisabledByScim=false).
+        _store.BanByOperator(user.Id);
+        var callsBefore = _store.SetDisabledCalls;
+
+        // GET reports active=true so Authentik does not thrash, and PUT/PATCH active=true does NOT unban.
+        var fetched = _service.Get(id, BaseUrl);
+        Assert.True(fetched.Body!["active"]!.GetValue<bool>());
+
+        _service.Replace(id, User("ak-1", "john", active: true), BaseUrl);
+        Assert.True(_store.Users.Single().IsDisabled);
+        Assert.Equal(callsBefore, _store.SetDisabledCalls);
+
+        // Sending active=false while already banned by operator does not overwrite the operator ban.
+        _service.Replace(id, User("ak-1", "john", active: false), BaseUrl);
+        Assert.True(_store.Users.Single().IsDisabled);
+        Assert.False(_store.Users.Single().IsDisabledByScim);
+        Assert.Equal(callsBefore, _store.SetDisabledCalls);
+
+        // Now operator unbans -> SCIM disables -> SCIM can unban its own ban.
+        user.IsDisabled = false;
+        _service.Replace(id, User("ak-1", "john", active: false), BaseUrl);
+        Assert.True(_store.Users.Single().IsDisabled);
+        Assert.True(_store.Users.Single().IsDisabledByScim);
+        Assert.False(_service.Get(id, BaseUrl).Body!["active"]!.GetValue<bool>());
+
+        _service.Replace(id, User("ak-1", "john", active: true), BaseUrl);
+        Assert.False(_store.Users.Single().IsDisabled);
+        Assert.False(_store.Users.Single().IsDisabledByScim);
+    }
+
+    [Fact]
+    public void ActiveSyncMode_Full_unbans_operator_ban_when_active_true()
+    {
+        var service = new ScimUserService(_store, new ScimSettings { ActiveSyncMode = ActiveSyncMode.Full });
+        service.Create(User("ak-1", "john"), BaseUrl);
+        var user = _store.Users.Single();
+        _store.BanByOperator(user.Id);
+
+        Assert.False(service.Get(user.Id.ToString(), BaseUrl).Body!["active"]!.GetValue<bool>());
+
+        service.Replace(user.Id.ToString(), User("ak-1", "john", active: true), BaseUrl);
+        Assert.False(_store.Users.Single().IsDisabled);
+    }
+
+    [Fact]
+    public void ActiveSyncMode_Ignore_never_changes_ban_state_on_create_or_update()
+    {
+        var service = new ScimUserService(_store, new ScimSettings { ActiveSyncMode = ActiveSyncMode.Ignore });
+        service.Create(User("ak-1", "john", active: false), BaseUrl);
+        var user = _store.Users.Single();
+        Assert.False(user.IsDisabled);
+
+        _store.BanByOperator(user.Id);
+        var callsBefore = _store.SetDisabledCalls;
+
+        service.Replace(user.Id.ToString(), User("ak-1", "john", active: true), BaseUrl);
+        service.Replace(user.Id.ToString(), User("ak-1", "john", active: false), BaseUrl);
+
+        Assert.True(_store.Users.Single().IsDisabled);
+        Assert.Equal(callsBefore, _store.SetDisabledCalls);
+        Assert.True(service.Get(user.Id.ToString(), BaseUrl).Body!["active"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void ActiveSyncMode_OnlyScim_patch_and_delete_preserve_operator_ban_and_recreate_unbans_scim_delete()
+    {
+        _service.Create(User("ak-1", "john"), BaseUrl);
+        var user = _store.Users.Single();
+        var id = user.Id.ToString();
+
+        // Operator bans the user: PATCH profile edit, PATCH active=false, and DELETE (Disable) all leave operator ban intact.
+        _store.BanByOperator(user.Id);
+        var callsBefore = _store.SetDisabledCalls;
+
+        var renamePatch = JsonNode.Parse("""{"Operations":[{"op":"replace","path":"name.givenName","value":"Johnny"}]}""")!.AsObject();
+        Assert.Equal(200, _service.Patch(id, renamePatch, BaseUrl).Status);
+        Assert.Equal("Johnny", _store.Users.Single().FirstName);
+        Assert.True(_store.Users.Single().IsDisabled);
+        Assert.False(_store.Users.Single().IsDisabledByScim);
+
+        var deactivatePatch = JsonNode.Parse("""{"Operations":[{"op":"replace","path":"active","value":false}]}""")!.AsObject();
+        Assert.Equal(200, _service.Patch(id, deactivatePatch, BaseUrl).Status);
+        Assert.Equal(204, _service.Delete(id).Status);
+        Assert.True(_store.Users.Single().IsDisabled);
+        Assert.False(_store.Users.Single().IsDisabledByScim);
+        Assert.Equal(callsBefore, _store.SetDisabledCalls);
+
+        // Operator unbans -> SCIM DELETE disables -> SCIM POST (re-provision active=true) unbans.
+        user.IsDisabled = false;
+        Assert.Equal(204, _service.Delete(id).Status);
+        Assert.True(_store.Users.Single().IsDisabled);
+        Assert.True(_store.Users.Single().IsDisabledByScim);
+
+        Assert.Equal(201, _service.Create(User("ak-1", "john", active: true), BaseUrl).Status);
+        Assert.False(_store.Users.Single().IsDisabled);
+        Assert.False(_store.Users.Single().IsDisabledByScim);
+    }
+
     private static JsonObject User(string externalId, string userName, string? email = null, bool active = true,
         string? given = null, string? phone = null)
     {

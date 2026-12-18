@@ -35,7 +35,7 @@ public sealed class ScimUserService
     public ScimResponse Get(string id, string baseUrl) => Run(() =>
     {
         var profile = FindById(id) ?? throw ScimException.NotFound($"User {id} not found.");
-        return new ScimResponse(200, ToJson(profile, baseUrl));
+        return new ScimResponse(200, ToJson(profile, baseUrl, _settings.ActiveSyncMode));
     });
 
     public ScimResponse List(string? filter, int? startIndex, int? count, string baseUrl) => Run(() =>
@@ -47,7 +47,8 @@ public sealed class ScimUserService
         if (parsed is null)
         {
             var page = _store.ListManaged(start - 1, take, out var total);
-            return ScimResponse.List(page.Select(x => (JsonNode)ToJson(x, baseUrl)), total, start);
+            return ScimResponse.List(page.Select(x => (JsonNode)ToJson(x, baseUrl, _settings.ActiveSyncMode)), total,
+                start);
         }
 
         var match = FindByFilter(parsed);
@@ -56,7 +57,9 @@ public sealed class ScimUserService
             return ScimResponse.List(Array.Empty<JsonNode>(), 0, start);
         }
 
-        var resources = start == 1 && take > 0 ? new JsonNode[] { ToJson(match, baseUrl) } : Array.Empty<JsonNode>();
+        var resources = start == 1 && take > 0
+            ? new JsonNode[] { ToJson(match, baseUrl, _settings.ActiveSyncMode) }
+            : Array.Empty<JsonNode>();
         return ScimResponse.List(resources, 1, start);
     });
 
@@ -85,7 +88,7 @@ public sealed class ScimUserService
         if (existing is not null)
         {
             Apply(existing, user);
-            return new ScimResponse(201, ToJson(_store.FindManagedById(existing.Id)!, baseUrl));
+            return new ScimResponse(201, ToJson(_store.FindManagedById(existing.Id)!, baseUrl, _settings.ActiveSyncMode));
         }
 
         var profile = new GizmoUserProfile
@@ -113,30 +116,30 @@ public sealed class ScimUserService
             _store.SetAttributes(profile.Id, attributes);
         }
 
-        if (!user.Active)
+        if (!user.Active && _settings.ActiveSyncMode != ActiveSyncMode.Ignore)
         {
             _store.SetDisabled(profile.Id, true);
         }
 
         ReconcileGroup(profile.Id);
 
-        return new ScimResponse(201, ToJson(_store.FindManagedById(profile.Id)!, baseUrl));
+        return new ScimResponse(201, ToJson(_store.FindManagedById(profile.Id)!, baseUrl, _settings.ActiveSyncMode));
     });
 
     public ScimResponse Replace(string id, JsonObject body, string baseUrl) => RunLocked(() =>
     {
         var existing = FindById(id) ?? throw ScimException.NotFound($"User {id} not found.");
         Apply(existing, ScimUser.FromJson(body));
-        return new ScimResponse(200, ToJson(_store.FindManagedById(existing.Id)!, baseUrl));
+        return new ScimResponse(200, ToJson(_store.FindManagedById(existing.Id)!, baseUrl, _settings.ActiveSyncMode));
     });
 
     public ScimResponse Patch(string id, JsonObject patch, string baseUrl) => RunLocked(() =>
     {
         var existing = FindById(id) ?? throw ScimException.NotFound($"User {id} not found.");
-        var resource = ToJson(existing, baseUrl);
+        var resource = ToJson(existing, baseUrl, _settings.ActiveSyncMode);
         ScimPatch.Apply(resource, patch);
         Apply(existing, ScimUser.FromJson(resource));
-        return new ScimResponse(200, ToJson(_store.FindManagedById(existing.Id)!, baseUrl));
+        return new ScimResponse(200, ToJson(_store.FindManagedById(existing.Id)!, baseUrl, _settings.ActiveSyncMode));
     });
 
     /// <summary>
@@ -159,9 +162,16 @@ public sealed class ScimUserService
         return new ScimResponse(204, null);
     });
 
-    public static JsonObject ToJson(GizmoUserProfile profile, string baseUrl)
+    public static JsonObject ToJson(GizmoUserProfile profile, string baseUrl,
+        ActiveSyncMode activeSyncMode = ActiveSyncMode.OnlyScim)
     {
         var id = profile.Id.ToString(CultureInfo.InvariantCulture);
+        var active = activeSyncMode switch
+        {
+            ActiveSyncMode.Ignore => true,
+            ActiveSyncMode.OnlyScim => !profile.IsDisabledByScim,
+            _ => !profile.IsDisabled,
+        };
         var json = new JsonObject
         {
             ["schemas"] = new JsonArray(ScimConstants.UserSchema, ScimConstants.GizmoExtensionSchema),
@@ -169,7 +179,7 @@ public sealed class ScimUserService
             ["externalId"] = profile.ExternalId,
             ["userName"] = profile.Username,
             ["displayName"] = DisplayName(profile),
-            ["active"] = !profile.IsDisabled,
+            ["active"] = active,
         };
 
         if (profile.FirstName is not null || profile.LastName is not null)
@@ -262,14 +272,44 @@ public sealed class ScimUserService
 
         EnsurePassword(current.Id, isNew: false);
 
-        var disabled = !user.Active;
-        if (disabled != current.IsDisabled)
-        {
-            _store.SetDisabled(current.Id, disabled);
-            Log($"{(disabled ? "Disabled" : "Enabled")} Gizmo user {current.Id} '{updated.Username}'.");
-        }
+        SyncDisabledState(current, updated.Username, disabled: !user.Active);
 
         ReconcileGroup(current.Id);
+    }
+
+    private void SyncDisabledState(GizmoUserProfile current, string username, bool disabled)
+    {
+        switch (_settings.ActiveSyncMode)
+        {
+            case ActiveSyncMode.Ignore:
+                return;
+
+            case ActiveSyncMode.Full:
+                if (disabled != current.IsDisabled)
+                {
+                    _store.SetDisabled(current.Id, disabled);
+                    Log($"{(disabled ? "Disabled" : "Enabled")} Gizmo user {current.Id} '{username}'.");
+                }
+
+                return;
+
+            case ActiveSyncMode.OnlyScim:
+                if (disabled)
+                {
+                    if (!current.IsDisabled)
+                    {
+                        _store.SetDisabled(current.Id, true);
+                        Log($"Disabled Gizmo user {current.Id} '{username}'.");
+                    }
+                }
+                else if (current.IsDisabled && current.IsDisabledByScim)
+                {
+                    _store.SetDisabled(current.Id, false);
+                    Log($"Enabled Gizmo user {current.Id} '{username}'.");
+                }
+
+                return;
+        }
     }
 
     private void ReconcileGroup(int userId)

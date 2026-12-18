@@ -21,6 +21,8 @@ internal sealed class InMemoryUserStore : IGizmoUserStore
 
     public int SetUserGroupCalls { get; private set; }
 
+    public int SetDisabledCalls { get; private set; }
+
     public Action<int, int>? OnSetUserGroup { get; set; }
 
     public int AddUserGroup(string name)
@@ -82,7 +84,20 @@ internal sealed class InMemoryUserStore : IGizmoUserStore
         user.MobilePhone = profile.MobilePhone;
     }
 
-    public void SetDisabled(int id, bool disabled) => Users.Single(x => x.Id == id).IsDisabled = disabled;
+    public void SetDisabled(int id, bool disabled)
+    {
+        SetDisabledCalls++;
+        var user = Users.Single(x => x.Id == id);
+        user.IsDisabled = disabled;
+        user.IsDisabledByScim = disabled;
+    }
+
+    public void BanByOperator(int id)
+    {
+        var user = Users.Single(x => x.Id == id);
+        user.IsDisabled = true;
+        user.IsDisabledByScim = false;
+    }
 
     public bool HasPassword(int id) => Passwords.ContainsKey(id);
 
@@ -138,6 +153,7 @@ internal sealed class InMemoryUserStore : IGizmoUserStore
             LastName = x.LastName,
             MobilePhone = x.MobilePhone,
             IsDisabled = x.IsDisabled,
+            IsDisabledByScim = x.IsDisabledByScim,
             UserGroupId = x.UserGroupId,
             Attributes = new Dictionary<string, string>(x.Attributes, StringComparer.OrdinalIgnoreCase),
         };

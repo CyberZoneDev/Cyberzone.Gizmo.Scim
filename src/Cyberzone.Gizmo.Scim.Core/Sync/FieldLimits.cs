@@ -24,6 +24,18 @@ public static class FieldLimits
         }
 
         value = value!.Trim();
-        return value.Length <= maxLength ? value : value.Substring(0, maxLength);
+        if (value.Length <= maxLength)
+        {
+            return value;
+        }
+
+        value = value.Substring(0, maxLength);
+        if (char.IsHighSurrogate(value[^1]))
+        {
+            value = value.Substring(0, value.Length - 1);
+        }
+
+        value = value.TrimEnd();
+        return value.Length == 0 ? null : value;
     }
 }

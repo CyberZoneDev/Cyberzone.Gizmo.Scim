@@ -89,4 +89,22 @@ public class UsernameNormalizerTests
         var settings = new ScimSettings { AllowedAttributes = { name } };
         Assert.Throws<InvalidOperationException>(() => settings.Validate());
     }
+
+    [Fact]
+    public void Settings_validate_rejects_undefined_enum_values()
+    {
+        var badDelete = new ScimSettings { DeleteMode = (DeleteMode)99 };
+        Assert.Throws<InvalidOperationException>(() => badDelete.Validate());
+
+        var badActive = new ScimSettings { ActiveSyncMode = (ActiveSyncMode)99 };
+        Assert.Throws<InvalidOperationException>(() => badActive.Validate());
+    }
+
+    [Fact]
+    public void FieldLimits_clip_does_not_split_surrogate_pairs()
+    {
+        var value = new string('a', 4) + "\U0001F600"; // 6 UTF-16 code units, emoji at index 4..5
+        var clipped = FieldLimits.Clip(value, 5);
+        Assert.Equal("aaaa", clipped);
+    }
 }
