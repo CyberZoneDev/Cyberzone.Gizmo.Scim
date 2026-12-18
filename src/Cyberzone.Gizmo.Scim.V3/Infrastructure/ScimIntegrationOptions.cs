@@ -44,6 +44,11 @@ public sealed class ScimIntegrationOptions
     [DefaultValue(DeleteMode.Disable)]
     public DeleteMode DeleteMode { get; set; } = DeleteMode.Disable;
 
+    [Name("Active sync mode")]
+    [ExtendedDescription("How SCIM 'active' maps to Gizmo bans: OnlyScim (default, never unbans operator/external bans), Full (unbans any ban), or Ignore (does not change bans on user sync).")]
+    [DefaultValue(ActiveSyncMode.OnlyScim)]
+    public ActiveSyncMode ActiveSyncMode { get; set; } = ActiveSyncMode.OnlyScim;
+
     [Name("Set random password")]
     [ExtendedDescription("Give synced users without a password a random one. Off: they can log in with an empty password.")]
     [DefaultValue(true)]
@@ -66,6 +71,7 @@ public sealed class ScimIntegrationOptions
             PublicBaseUrl = string.IsNullOrWhiteSpace(PublicBaseUrl) ? null : PublicBaseUrl.Trim(),
             RejectDuplicateEmail = RejectDuplicateEmail,
             DeleteMode = DeleteMode,
+            ActiveSyncMode = ActiveSyncMode,
             SetRandomPassword = SetRandomPassword,
         };
         settings.Validate();

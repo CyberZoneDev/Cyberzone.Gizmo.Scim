@@ -8,6 +8,7 @@ using GizmoAttribute = Gizmo.DAL.Entities.Attribute;
 using LogCategory = Gizmo.Web.Api.Models.LogCategory;
 using LogMessageType = Gizmo.Web.Api.Models.LogMessageType;
 using GizmoDbContext = Gizmo.DAL.Contexts.DefaultDbContext;
+using DisableEntryType = Gizmo.DAL.Entities.UserMemberDisableEntryType;
 
 namespace Cyberzone.Gizmo.Scim.V3;
 
@@ -236,6 +237,7 @@ internal sealed class GizmoV3UserStore : IGizmoUserStore
             LastName = user.LastName,
             MobilePhone = user.MobilePhone,
             IsDisabled = user.IsDisabled,
+            IsDisabledByScim = user.IsDisabled && IsLatestBanFromScim(cx, user),
             UserGroupId = user.UserGroupId,
             CreatedTime = user.CreatedTime,
             ModifiedTime = user.ModifiedTime,
@@ -247,6 +249,32 @@ internal sealed class GizmoV3UserStore : IGizmoUserStore
         }
 
         return profile;
+    }
+
+    private static bool IsLatestBanFromScim(GizmoDbContext cx, UserMember user)
+    {
+        if (user.EnableDate is not null || user.DisabledDate is not { } disabledDate)
+        {
+            return false;
+        }
+
+        var latest = cx.UserDisableEntries.AsNoTracking()
+            .Where(x => x.UserId == user.Id)
+            .OrderByDescending(x => x.Id)
+            .Select(x => new { x.Type, x.Note, x.DisableReasonId, x.EnableDate, x.CreatedById, x.CreatedTime })
+            .FirstOrDefault();
+
+        // Also match DisabledDate against CreatedTime so a later direct/v2-API ban (which skips UserDisableEntries)
+        // cannot be mistaken for an older SCIM ban entry.
+        return latest is
+               {
+                   Type: DisableEntryType.Disable,
+                   Note: BanNote,
+                   DisableReasonId: null,
+                   EnableDate: null,
+                   CreatedById: null,
+               }
+               && Math.Abs((disabledDate - latest.CreatedTime).TotalSeconds) <= 60;
     }
 
     private int AttributeId(string name)
