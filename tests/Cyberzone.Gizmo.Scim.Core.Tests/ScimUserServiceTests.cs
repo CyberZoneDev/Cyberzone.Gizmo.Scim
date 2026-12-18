@@ -25,6 +25,7 @@ public class ScimUserServiceTests
         var created = _store.Users.Single();
         Assert.Equal("ak-1", created.ExternalId);
         Assert.Equal(created.Id.ToString(), response.Body!["id"]!.GetValue<string>());
+        Assert.Equal(BaseUrl + "/Users/" + created.Id, response.Location);
     }
 
     [Fact]
@@ -209,6 +210,11 @@ public class ScimUserServiceTests
         var response = _service.List("userName eq \"John Doe\"", null, null, BaseUrl);
 
         Assert.Equal(1, response.Body!["totalResults"]!.GetValue<int>());
+
+        var countZero = _service.List("userName eq \"John Doe\"", startIndex: 1, count: 0, BaseUrl);
+        Assert.Equal(1, countZero.Body!["totalResults"]!.GetValue<int>());
+        Assert.Equal(0, countZero.Body!["itemsPerPage"]!.GetValue<int>());
+        Assert.Empty(countZero.Body!["Resources"]!.AsArray());
     }
 
     [Fact]
@@ -243,6 +249,40 @@ public class ScimUserServiceTests
         var user = _store.Users.Single();
         Assert.Equal(FieldLimits.FirstName, user.FirstName!.Length);
         Assert.Equal(FieldLimits.MobilePhone, user.MobilePhone!.Length);
+    }
+
+    [Fact]
+    public void Create_trims_external_id_before_lookup_and_rejects_too_long()
+    {
+        _service.Create(User("ak-1", "john"), BaseUrl);
+        var second = _service.Create(User("  ak-1  ", "john2"), BaseUrl);
+
+        Assert.Equal(201, second.Status);
+        var user = Assert.Single(_store.Users);
+        Assert.Equal("ak-1", user.ExternalId);
+        Assert.Equal("john2", user.Username);
+
+        var tooLong = _service.Create(User(new string('x', FieldLimits.AttributeValue + 1), "jane"), BaseUrl);
+        Assert.Equal(400, tooLong.Status);
+        Assert.Single(_store.Users);
+    }
+
+    [Fact]
+    public void Patch_does_not_log_unmanaged_existing_attributes_as_ignored()
+    {
+        var logs = new List<string>();
+        var service = new ScimUserService(_store, new ScimSettings { AllowedAttributes = { "Level" } }, logs.Add);
+        service.Create(User("ak-1", "john"), BaseUrl);
+        var user = _store.Users.Single();
+        user.Attributes["ClubInternal"] = "keep";
+        logs.Clear();
+
+        var patch = JsonNode.Parse("""{"Operations":[{"op":"replace","path":"active","value":false}]}""")!.AsObject();
+        var response = service.Patch(user.Id.ToString(), patch, BaseUrl);
+
+        Assert.Equal(200, response.Status);
+        Assert.Equal("keep", user.Attributes["ClubInternal"]);
+        Assert.DoesNotContain(logs, x => x.Contains("ClubInternal"));
     }
 
     private static JsonObject User(string externalId, string userName, string? email = null, bool active = true,

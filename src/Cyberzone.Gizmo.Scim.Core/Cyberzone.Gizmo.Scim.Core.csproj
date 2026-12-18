@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net6.0</TargetFramework>
+    <!-- The plugins compile these sources in (V2: net6.0, V3: net10.0); both targets are built and tested. -->
+    <TargetFrameworks>net6.0;net10.0</TargetFrameworks>
     <RootNamespace>Cyberzone.Gizmo.Scim.Core</RootNamespace>
   </PropertyGroup>
 

@@ -71,4 +71,24 @@ public interface IGizmoUserStore
     /// Sets (non-null value) or removes (null value) user attributes.
     /// </summary>
     void SetAttributes(int id, IReadOnlyDictionary<string, string?> attributes);
+
+    /// <summary>
+    /// True when a Gizmo user group with this id exists.
+    /// </summary>
+    bool UserGroupExists(int id);
+
+    /// <summary>
+    /// Finds a Gizmo user group id by name (case-insensitive), or null if it does not exist.
+    /// </summary>
+    int? FindUserGroupIdByName(string name);
+
+    /// <summary>
+    /// Returns the id of Gizmo's default user group.
+    /// </summary>
+    int GetDefaultUserGroupId();
+
+    /// <summary>
+    /// Moves a customer to a different Gizmo user group.
+    /// </summary>
+    void SetUserGroup(int id, int userGroupId);
 }

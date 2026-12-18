@@ -13,7 +13,22 @@ internal sealed class InMemoryUserStore : IGizmoUserStore
 
     public Dictionary<int, string> Passwords { get; } = new();
 
+    public Dictionary<int, string> UserGroups { get; } = new() { [1] = "Default" };
+
+    public int DefaultUserGroupId { get; set; } = 1;
+
     public int UpdateCalls { get; private set; }
+
+    public int SetUserGroupCalls { get; private set; }
+
+    public Action<int, int>? OnSetUserGroup { get; set; }
+
+    public int AddUserGroup(string name)
+    {
+        var id = UserGroups.Count == 0 ? 1 : UserGroups.Keys.Max() + 1;
+        UserGroups[id] = name;
+        return id;
+    }
 
     public GizmoUserProfile AddUnmanaged(string username, string? email = null)
     {
@@ -51,6 +66,7 @@ internal sealed class InMemoryUserStore : IGizmoUserStore
     {
         var user = Copy(profile)!;
         user.Id = _nextId++;
+        user.UserGroupId = DefaultUserGroupId;
         Users.Add(user);
         return user.Id;
     }
@@ -92,6 +108,22 @@ internal sealed class InMemoryUserStore : IGizmoUserStore
         }
     }
 
+    public bool UserGroupExists(int id) => UserGroups.ContainsKey(id);
+
+    public int? FindUserGroupIdByName(string name) =>
+        UserGroups.Where(x => string.Equals(x.Value, name, StringComparison.OrdinalIgnoreCase))
+            .Select(x => (int?)x.Key)
+            .FirstOrDefault();
+
+    public int GetDefaultUserGroupId() => DefaultUserGroupId;
+
+    public void SetUserGroup(int id, int userGroupId)
+    {
+        OnSetUserGroup?.Invoke(id, userGroupId);
+        SetUserGroupCalls++;
+        Users.Single(x => x.Id == id).UserGroupId = userGroupId;
+    }
+
     private IEnumerable<GizmoUserProfile> Managed => Users.Where(x => x.ExternalId != null && !Deleted.Contains(x.Id));
 
     private static GizmoUserProfile? Copy(GizmoUserProfile? x) => x is null
@@ -106,6 +138,7 @@ internal sealed class InMemoryUserStore : IGizmoUserStore
             LastName = x.LastName,
             MobilePhone = x.MobilePhone,
             IsDisabled = x.IsDisabled,
+            UserGroupId = x.UserGroupId,
             Attributes = new Dictionary<string, string>(x.Attributes, StringComparer.OrdinalIgnoreCase),
         };
 }

@@ -19,6 +19,13 @@ public sealed class ScimSettings
     public List<string> AllowedAttributes { get; set; } = new();
 
     /// <summary>
+    /// Ordered Authentik-to-Gizmo group mapping rules ("AuthentikGroup=GizmoGroup" or "GroupName").
+    /// First matching rule wins; users with no matching group fall back to Gizmo's default user group.
+    /// Empty list disables group synchronization.
+    /// </summary>
+    public List<string> GroupMappings { get; set; } = new();
+
+    /// <summary>
     /// Public URL of the SCIM endpoint as Authentik sees it (behind the reverse proxy),
     /// for example https://gizmo.example.com/scim/v2. Empty = taken from the request.
     /// </summary>
@@ -39,4 +46,71 @@ public sealed class ScimSettings
     /// log in with any password, so false leaves synced accounts open to anyone who knows the username.
     /// </summary>
     public bool SetRandomPassword { get; set; } = true;
+
+    /// <summary>
+    /// Parses <see cref="GroupMappings"/> in priority order, deduplicating by source group (first rule wins).
+    /// </summary>
+    public IReadOnlyList<GroupMapping> ParsedGroupMappings()
+    {
+        if (GroupMappings is null || GroupMappings.Count == 0)
+        {
+            return Array.Empty<GroupMapping>();
+        }
+
+        var result = new List<GroupMapping>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in GroupMappings)
+        {
+            var mapping = GroupMapping.Parse(raw);
+            if (seen.Add(mapping.SourceGroup))
+            {
+                result.Add(mapping);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Checks attribute names and group mapping rules against Gizmo constraints.
+    /// </summary>
+    public void Validate()
+    {
+        ValidateAttributeName(LinkAttributeName, nameof(LinkAttributeName));
+        if (AllowedAttributes is not null)
+        {
+            foreach (var name in AllowedAttributes)
+            {
+                ValidateAttributeName(name, nameof(AllowedAttributes));
+            }
+        }
+
+        if (GroupMappings is not null)
+        {
+            foreach (var rule in GroupMappings)
+            {
+                GroupMapping.Parse(rule);
+            }
+        }
+    }
+
+    private static void ValidateAttributeName(string? name, string settingName)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new InvalidOperationException($"{settingName} cannot be empty.");
+        }
+
+        if (name.Any(char.IsWhiteSpace))
+        {
+            throw new InvalidOperationException(
+                $"{settingName} contains '{name}': Gizmo attribute names cannot contain whitespace.");
+        }
+
+        if (name.Length > FieldLimits.AttributeName)
+        {
+            throw new InvalidOperationException(
+                $"{settingName} contains '{name}': Gizmo attribute names cannot exceed {FieldLimits.AttributeName} characters.");
+        }
+    }
 }

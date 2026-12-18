@@ -22,6 +22,8 @@ public sealed class GizmoUserProfile
 
     public bool IsDisabled { get; set; }
 
+    public int UserGroupId { get; set; }
+
     public DateTime? CreatedTime { get; set; }
 
     public DateTime? ModifiedTime { get; set; }

@@ -9,24 +9,27 @@ namespace Cyberzone.Gizmo.Scim.Core.Sync;
 /// <summary>
 /// SCIM /Users semantics on top of <see cref="IGizmoUserStore"/>.
 /// Link: SCIM id = Gizmo user id, SCIM externalId = Gizmo link attribute.
-/// DELETE disables or soft-deletes the user (<see cref="ScimSettings.DeleteMode"/>). Groups are not synchronized.
+/// DELETE disables or soft-deletes the user (<see cref="ScimSettings.DeleteMode"/>).
 /// </summary>
 public sealed class ScimUserService
 {
     private const int MaxPageSize = 200;
 
-    // Writes are serialized so username/email uniqueness checks cannot race.
-    private static readonly SemaphoreSlim WriteLock = new(1, 1);
+    // Writes are serialized across Users and Groups so uniqueness checks and group reconciliation cannot race.
+    internal static readonly SemaphoreSlim WriteLock = new(1, 1);
 
     private readonly IGizmoUserStore _store;
     private readonly ScimSettings _settings;
     private readonly Action<string>? _log;
+    private readonly IScimGroupStore? _groups;
 
-    public ScimUserService(IGizmoUserStore store, ScimSettings settings, Action<string>? log = null)
+    public ScimUserService(IGizmoUserStore store, ScimSettings settings, Action<string>? log = null,
+        IScimGroupStore? groups = null)
     {
         _store = store;
         _settings = settings;
         _log = log;
+        _groups = groups;
     }
 
     public ScimResponse Get(string id, string baseUrl) => Run(() =>
@@ -48,8 +51,13 @@ public sealed class ScimUserService
         }
 
         var match = FindByFilter(parsed);
-        var resources = match is null ? Array.Empty<JsonNode>() : new JsonNode[] { ToJson(match, baseUrl) };
-        return ScimResponse.List(resources, resources.Length, 1);
+        if (match is null)
+        {
+            return ScimResponse.List(Array.Empty<JsonNode>(), 0, start);
+        }
+
+        var resources = start == 1 && take > 0 ? new JsonNode[] { ToJson(match, baseUrl) } : Array.Empty<JsonNode>();
+        return ScimResponse.List(resources, 1, start);
     });
 
     public ScimResponse Create(JsonObject body, string baseUrl) => RunLocked(() =>
@@ -65,8 +73,15 @@ public sealed class ScimUserService
             throw ScimException.BadRequest("invalidValue", "externalId is required to link the user.");
         }
 
+        var externalId = user.ExternalId!.Trim();
+        if (externalId.Length > FieldLimits.AttributeValue)
+        {
+            throw ScimException.BadRequest("invalidValue",
+                $"externalId cannot exceed {FieldLimits.AttributeValue} characters.");
+        }
+
         // Idempotent create: the same identity always maps to the same Gizmo user, even after a delete.
-        var existing = _store.FindManagedByExternalId(user.ExternalId!) ?? Undelete(user.ExternalId!);
+        var existing = _store.FindManagedByExternalId(externalId) ?? Undelete(externalId);
         if (existing is not null)
         {
             Apply(existing, user);
@@ -75,7 +90,7 @@ public sealed class ScimUserService
 
         var profile = new GizmoUserProfile
         {
-            ExternalId = user.ExternalId!.Trim(),
+            ExternalId = externalId,
             Username = UsernameNormalizer.MakeUnique(user.UserName, name => _store.IsUsernameTaken(name, null)),
             Email = ResolveEmail(user.Email, null),
             FirstName = FieldLimits.Clip(FirstName(user), FieldLimits.FirstName),
@@ -102,6 +117,8 @@ public sealed class ScimUserService
         {
             _store.SetDisabled(profile.Id, true);
         }
+
+        ReconcileGroup(profile.Id);
 
         return new ScimResponse(201, ToJson(_store.FindManagedById(profile.Id)!, baseUrl));
     });
@@ -251,6 +268,16 @@ public sealed class ScimUserService
             _store.SetDisabled(current.Id, disabled);
             Log($"{(disabled ? "Disabled" : "Enabled")} Gizmo user {current.Id} '{updated.Username}'.");
         }
+
+        ReconcileGroup(current.Id);
+    }
+
+    private void ReconcileGroup(int userId)
+    {
+        if (_groups is not null)
+        {
+            new ScimGroupService(_store, _groups, _settings, _log).ReconcileUserLocked(userId);
+        }
     }
 
     // Gizmo accepts any password for a customer without one, so synced users get a random password nobody knows.
@@ -304,7 +331,8 @@ public sealed class ScimUserService
 
         var baseName = match.Groups["base"].Value;
         return string.Equals(baseName, normalized, StringComparison.OrdinalIgnoreCase)
-               || (normalized.StartsWith(baseName, StringComparison.OrdinalIgnoreCase)
+               || (baseName.Length > 0
+                   && normalized.StartsWith(baseName, StringComparison.OrdinalIgnoreCase)
                    && username.Length == UsernameNormalizer.MaxLength);
     }
 
@@ -362,9 +390,17 @@ public sealed class ScimUserService
             }
         }
 
-        foreach (var name in requested.Keys.Where(x => !allowed.Contains(x)))
+        foreach (var pair in requested.Where(x => !allowed.Contains(x.Key)))
         {
-            Log($"Attribute '{name}' is not in AllowedAttributes, ignored.");
+            // Skip attributes echoed back unchanged from ToJson during PATCH.
+            if (current is not null
+                && current.TryGetValue(pair.Key, out var existingValue)
+                && string.Equals(pair.Value, existingValue, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            Log($"Attribute '{pair.Key}' is not in AllowedAttributes, ignored.");
         }
 
         return changes;

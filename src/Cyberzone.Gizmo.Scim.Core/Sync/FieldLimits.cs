@@ -11,6 +11,7 @@ public static class FieldLimits
     public const int MobilePhone = 20;
     public const int AttributeValue = 255;
     public const int AttributeName = 45;
+    public const int GroupName = 45;
 
     /// <summary>
     /// Clips a string to the specified maximum length.
