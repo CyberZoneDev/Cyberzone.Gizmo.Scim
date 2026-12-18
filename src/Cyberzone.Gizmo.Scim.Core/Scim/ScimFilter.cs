@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Cyberzone.Gizmo.Scim.Core.Scim;
@@ -38,9 +39,22 @@ public sealed class ScimFilter
             throw ScimException.BadRequest("invalidFilter", "Only 'attribute eq \"value\"' filters are supported.");
         }
 
-        var value = match.Groups["str"].Success
-            ? Regex.Unescape(match.Groups["str"].Value)
-            : match.Groups["raw"].Value;
+        string value;
+        if (match.Groups["str"].Success)
+        {
+            try
+            {
+                value = JsonSerializer.Deserialize<string>("\"" + match.Groups["str"].Value + "\"") ?? string.Empty;
+            }
+            catch (JsonException)
+            {
+                throw ScimException.BadRequest("invalidFilter", "Filter string contains an invalid escape sequence.");
+            }
+        }
+        else
+        {
+            value = match.Groups["raw"].Value;
+        }
 
         return new ScimFilter(match.Groups["attr"].Value, value);
     }

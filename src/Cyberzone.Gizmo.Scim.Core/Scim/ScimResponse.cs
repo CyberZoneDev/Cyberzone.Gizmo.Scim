@@ -8,15 +8,29 @@ namespace Cyberzone.Gizmo.Scim.Core.Scim;
 /// </summary>
 public sealed class ScimResponse
 {
-    public ScimResponse(int status, JsonNode? body)
+    public ScimResponse(int status, JsonNode? body, string? location = null)
     {
         Status = status;
         Body = body;
+        Location = location ?? (status == 201 ? ExtractLocation(body) : null);
     }
 
     public int Status { get; }
 
     public JsonNode? Body { get; }
+
+    /// <summary>
+    /// Resource URI returned as the HTTP Location header on 201 Created (RFC 7644 section 3.3).
+    /// </summary>
+    public string? Location { get; }
+
+    private static string? ExtractLocation(JsonNode? body) =>
+        body is JsonObject obj
+        && obj["meta"] is JsonObject meta
+        && meta["location"] is JsonValue location
+        && location.TryGetValue<string>(out var uri)
+            ? uri
+            : null;
 
     public static ScimResponse Error(int status, string? scimType, string detail)
     {

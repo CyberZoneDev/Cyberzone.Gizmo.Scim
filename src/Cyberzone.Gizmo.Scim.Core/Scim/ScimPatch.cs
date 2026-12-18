@@ -17,8 +17,8 @@ public static class ScimPatch
 
         foreach (var operation in operations.OfType<JsonObject>())
         {
-            var op = (ScimUser.GetIgnoreCase(operation, "op") as JsonValue)?.GetValue<string>()?.ToLowerInvariant();
-            var path = (ScimUser.GetIgnoreCase(operation, "path") as JsonValue)?.GetValue<string>();
+            var op = GetStringOrThrow(ScimUser.GetIgnoreCase(operation, "op"), "op")?.ToLowerInvariant();
+            var path = GetStringOrThrow(ScimUser.GetIgnoreCase(operation, "path"), "path");
             var value = ScimUser.GetIgnoreCase(operation, "value");
 
             switch (op)
@@ -69,11 +69,15 @@ public static class ScimPatch
             var extension = GetOrCreateObject(resource, ScimConstants.GizmoExtensionSchema);
             if (rest.Length == 0)
             {
-                if (value is JsonObject obj)
+                if (value is null)
+                {
+                    extension["attributes"] = new JsonObject();
+                }
+                else if (value is JsonObject obj)
                 {
                     foreach (var pair in obj.ToList())
                     {
-                        extension[pair.Key] = Copy(pair.Value);
+                        extension[FindKey(extension, pair.Key) ?? pair.Key] = Copy(pair.Value);
                     }
                 }
 
@@ -124,7 +128,8 @@ public static class ScimPatch
         }
 
         var attribute = path.Substring(0, filterStart);
-        var filter = ScimFilter.Parse(path.Substring(filterStart + 1, filterEnd - filterStart - 1))!;
+        var filter = ScimFilter.Parse(path.Substring(filterStart + 1, filterEnd - filterStart - 1))
+                     ?? throw ScimException.BadRequest("invalidPath", $"Invalid path '{path}'.");
         var subAttribute = filterEnd + 1 < path.Length ? path.Substring(filterEnd + 1).TrimStart('.') : null;
 
         var key = FindKey(resource, attribute) ?? attribute;
@@ -167,7 +172,7 @@ public static class ScimPatch
             {
                 foreach (var pair in obj.ToList())
                 {
-                    item[pair.Key] = Copy(pair.Value);
+                    item[FindKey(item, pair.Key) ?? pair.Key] = Copy(pair.Value);
                 }
             }
         }
@@ -195,6 +200,21 @@ public static class ScimPatch
 
     private static string? FindKey(JsonObject json, string name) =>
         json.Select(x => x.Key).FirstOrDefault(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
+
+    private static string? GetStringOrThrow(JsonNode? node, string fieldName)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is JsonValue value && value.TryGetValue<string>(out var text))
+        {
+            return text;
+        }
+
+        throw ScimException.BadRequest("invalidSyntax", $"Patch operation '{fieldName}' must be a string.");
+    }
 
     private static string? ValueToString(JsonNode? node) => node switch
     {

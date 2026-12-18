@@ -75,4 +75,80 @@ public class ScimFilterAndPatchTests
         Assert.Equal("5", attributes["Level"]);
         Assert.False(attributes.ContainsKey("Card"));
     }
+
+    [Fact]
+    public void Filter_rejects_invalid_escape_sequence_as_bad_request()
+    {
+        var exception = Assert.Throws<ScimException>(() => ScimFilter.Parse("userName eq \"bad\\zescape\""));
+        Assert.Equal(400, exception.Status);
+        Assert.Equal("invalidFilter", exception.ScimType);
+    }
+
+    [Fact]
+    public void Patch_rejects_empty_filter_brackets_and_non_string_op_as_bad_request()
+    {
+        var resource = new JsonObject();
+
+        var emptyFilter = JsonNode.Parse("""{"Operations":[{"op":"replace","path":"emails[].value","value":"a@b"}]}""")!
+            .AsObject();
+        var ex1 = Assert.Throws<ScimException>(() => ScimPatch.Apply(resource, emptyFilter));
+        Assert.Equal(400, ex1.Status);
+        Assert.Equal("invalidPath", ex1.ScimType);
+
+        var nonStringOp = JsonNode.Parse("""{"Operations":[{"op":123,"path":"active","value":false}]}""")!.AsObject();
+        var ex2 = Assert.Throws<ScimException>(() => ScimPatch.Apply(resource, nonStringOp));
+        Assert.Equal(400, ex2.Status);
+        Assert.Equal("invalidSyntax", ex2.ScimType);
+    }
+
+    [Fact]
+    public void Patch_remove_whole_extension_clears_attributes()
+    {
+        var resource = new JsonObject
+        {
+            [ScimConstants.GizmoExtensionSchema] =
+                new JsonObject { ["attributes"] = new JsonObject { ["Level"] = "5" } },
+        };
+        var patch = JsonNode.Parse($$"""
+                                     {"Operations":[{"op":"remove","path":"{{ScimConstants.GizmoExtensionSchema}}"}]}
+                                     """)!.AsObject();
+
+        ScimPatch.Apply(resource, patch);
+
+        var attributes = ScimUser.FromJson(resource).Attributes!;
+        Assert.Empty(attributes);
+    }
+
+    [Fact]
+    public void Patch_object_merge_replaces_existing_keys_case_insensitively()
+    {
+        var resource = new JsonObject
+        {
+            ["emails"] = new JsonArray(new JsonObject { ["value"] = "old@x", ["type"] = "work" }),
+            [ScimConstants.GizmoExtensionSchema] =
+                new JsonObject { ["attributes"] = new JsonObject { ["Level"] = "1" } },
+        };
+        var patch = new JsonObject
+        {
+            ["Operations"] = new JsonArray(
+                new JsonObject
+                {
+                    ["op"] = "replace",
+                    ["path"] = "emails[type eq \"work\"]",
+                    ["value"] = new JsonObject { ["Value"] = "new@x" },
+                },
+                new JsonObject
+                {
+                    ["op"] = "replace",
+                    ["path"] = ScimConstants.GizmoExtensionSchema,
+                    ["value"] = new JsonObject { ["Attributes"] = new JsonObject { ["Level"] = "9" } },
+                }),
+        };
+
+        ScimPatch.Apply(resource, patch);
+
+        var user = ScimUser.FromJson(resource);
+        Assert.Equal("new@x", user.Email);
+        Assert.Equal("9", user.Attributes!["Level"]);
+    }
 }

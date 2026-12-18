@@ -52,7 +52,10 @@ public static class UsernameNormalizer
 
         if (IsReserved(result))
         {
-            result = Fit(result, MaxLength - 1) + "_";
+            var dot = result.IndexOf('.');
+            result = dot >= 0
+                ? Fit(result.Substring(0, dot) + "_" + result.Substring(dot), MaxLength)
+                : Fit(result, MaxLength - 1) + "_";
         }
 
         return result;

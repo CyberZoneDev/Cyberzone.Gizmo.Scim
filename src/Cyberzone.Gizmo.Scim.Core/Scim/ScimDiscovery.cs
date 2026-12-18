@@ -41,13 +41,20 @@ public static class ScimDiscovery
     public static JsonObject Schemas() => new()
     {
         ["schemas"] = new JsonArray(ScimConstants.ListResponseSchema),
-        ["totalResults"] = 2,
+        ["totalResults"] = 3,
         ["Resources"] = new JsonArray(
             new JsonObject
             {
                 ["schemas"] = new JsonArray(ScimConstants.SchemaSchema),
                 ["id"] = ScimConstants.UserSchema,
                 ["name"] = "User",
+                ["attributes"] = new JsonArray(),
+            },
+            new JsonObject
+            {
+                ["schemas"] = new JsonArray(ScimConstants.SchemaSchema),
+                ["id"] = ScimConstants.GroupSchema,
+                ["name"] = "Group",
                 ["attributes"] = new JsonArray(),
             },
             new JsonObject
