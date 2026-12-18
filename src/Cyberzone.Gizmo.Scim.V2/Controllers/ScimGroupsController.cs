@@ -1,16 +1,18 @@
-using System.Security.Cryptography;
-using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cyberzone.Gizmo.Scim.Core.Scim;
+using Cyberzone.Gizmo.Scim.Core.Sync;
 using Cyberzone.Gizmo.Scim.V2.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ServerService;
+using SharedLib;
 
 namespace Cyberzone.Gizmo.Scim.V2.Controllers;
 
 /// <summary>
-/// Groups are not synchronized to Gizmo. These endpoints accept whatever Authentik sends
-/// so the provider does not report errors or recreate groups on every sync.
+/// SCIM /Groups endpoint. Persists pushed groups and maps member users to Gizmo UserGroups
+/// according to <see cref="ScimSettings.GroupMappings"/>.
 /// </summary>
 [AllowAnonymous]
 [ScimAuthorize]
@@ -18,47 +20,69 @@ namespace Cyberzone.Gizmo.Scim.V2.Controllers;
 [Route("scim/v2/Groups")]
 public sealed class ScimGroupsController : ControllerBase
 {
+    private readonly Service _service;
+
+    public ScimGroupsController(Service service)
+    {
+        _service = service;
+    }
+
     [HttpGet("")]
-    public IActionResult List() => ScimActionResult.From(ScimResponse.List(Array.Empty<JsonNode>(), 0, 1));
+    public IActionResult List([FromQuery] string? filter, [FromQuery] int? startIndex, [FromQuery] int? count) =>
+        Execute(groups => groups.List(filter, startIndex, count, BaseUrl));
 
     [HttpGet("{id}")]
-    public IActionResult Get(string id) => Echo(id, new JsonObject(), 200);
+    public IActionResult Get(string id) => Execute(groups => groups.Get(id, BaseUrl));
 
     [HttpPost("")]
-    public async Task<IActionResult> Create()
-    {
-        var body = await ScimRequest.ReadBodyAsync(Request);
-        var name = (body["displayName"] as JsonValue)?.GetValue<string>() ?? Guid.NewGuid().ToString("N");
-        return Echo(StableId(name), body, 201);
-    }
+    public async Task<IActionResult> Create() =>
+        await ExecuteWithBody((groups, body) => groups.Create(body, BaseUrl));
 
     [HttpPut("{id}")]
-    public async Task<IActionResult> Replace(string id) => Echo(id, await ScimRequest.ReadBodyAsync(Request), 200);
+    public async Task<IActionResult> Replace(string id) =>
+        await ExecuteWithBody((groups, body) => groups.Replace(id, body, BaseUrl));
 
     [HttpPatch("{id}")]
-    public IActionResult Patch(string id) => NoContent();
+    public async Task<IActionResult> Patch(string id) =>
+        await ExecuteWithBody((groups, body) => groups.Patch(id, body, BaseUrl));
 
     [HttpDelete("{id}")]
-    public IActionResult Delete(string id) => NoContent();
+    public IActionResult Delete(string id) => Execute(groups => groups.Delete(id));
 
-    private IActionResult Echo(string id, JsonObject body, int status)
+    private string BaseUrl => ScimRequest.BaseUrl(HttpContext);
+
+    private IActionResult Execute(Func<ScimGroupService, ScimResponse> action)
     {
-        var group = new JsonObject
+        try
         {
-            ["schemas"] = new JsonArray(ScimConstants.GroupSchema),
-            ["id"] = id,
-            ["displayName"] = (body["displayName"] as JsonValue)?.GetValue<string>() ?? id,
-            ["members"] = new JsonArray(),
-            ["meta"] = new JsonObject
-            {
-                ["resourceType"] = "Group",
-                ["location"] = ScimRequest.BaseUrl(HttpContext) + "/Groups/" + id,
-            },
-        };
-
-        return ScimActionResult.From(new ScimResponse(status, group));
+            var settings = ModuleSettings.Current!;
+            var users = new GizmoV2UserStore(_service, settings);
+            var groups = new ScimGroupService(users, ModuleSettings.GroupStore, settings, Log);
+            return ScimActionResult.From(action(groups));
+        }
+        catch (Exception exception)
+        {
+            _service.LogAddError("[SCIM] Request failed: " + Request.Method + " " + Request.Path, exception,
+                LogCategories.Generic);
+            return ScimActionResult.From(ScimResponse.Error(500, null, exception.Message));
+        }
     }
 
-    private static string StableId(string name) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name))).Substring(0, 32).ToLowerInvariant();
+    private async Task<IActionResult> ExecuteWithBody(Func<ScimGroupService, JsonObject, ScimResponse> action)
+    {
+        JsonObject body;
+        try
+        {
+            body = await ScimRequest.ReadBodyAsync(Request);
+        }
+        catch (JsonException exception)
+        {
+            return ScimActionResult.From(ScimResponse.Error(400, "invalidSyntax", exception.Message));
+        }
+
+        return Execute(groups => action(groups, body));
+    }
+
+    private void Log(string message) =>
+        _service.LogAdd("[SCIM] " + message, LogCategories.Generic, EventTypes.Information);
 }

@@ -52,7 +52,8 @@ public sealed class ScimUsersController : ControllerBase
         try
         {
             var settings = ModuleSettings.Current!;
-            var users = new ScimUserService(new GizmoV2UserStore(_service, settings), settings, Log);
+            var users = new ScimUserService(new GizmoV2UserStore(_service, settings), settings, Log,
+                ModuleSettings.GroupStore);
             return ScimActionResult.From(action(users));
         }
         catch (Exception exception)

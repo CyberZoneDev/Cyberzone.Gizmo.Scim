@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Cyberzone.Gizmo.Scim.Core.Sync;
 using Gizmo.DAL.Entities;
 using ServerService;
@@ -15,8 +14,11 @@ namespace Cyberzone.Gizmo.Scim.V2;
 /// </summary>
 internal sealed class GizmoV2UserStore : IGizmoUserStore
 {
-    // Attribute definition ids by name; attributes are created once on first use.
-    private static readonly ConcurrentDictionary<string, int> AttributeIds = new(StringComparer.OrdinalIgnoreCase);
+    // Serializes creation of missing Gizmo attributes so concurrent requests cannot race on AttributeAdd.
+    private static readonly object AttributeCreateLock = new();
+
+    // Per-request cache: avoids duplicate lookups in one request without going stale if an attribute is recreated.
+    private readonly Dictionary<string, int> _attributeIds = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Service _service;
     private readonly string _linkAttribute;
@@ -104,7 +106,7 @@ internal sealed class GizmoV2UserStore : IGizmoUserStore
             FirstName = profile.FirstName,
             LastName = profile.LastName,
             MobilePhone = profile.MobilePhone,
-            UserGroupId = DefaultUserGroupId(),
+            UserGroupId = GetDefaultUserGroupId(),
         };
 
         // Same path as the operator console: inserts the user with an empty credential and raises the "added" event.
@@ -189,6 +191,32 @@ internal sealed class GizmoV2UserStore : IGizmoUserStore
         }
     }
 
+    public bool UserGroupExists(int id)
+    {
+        using var cx = _service.GetDbNonProxyContext();
+        return cx.UserGroups.AsNoTracking().Any(x => x.Id == id);
+    }
+
+    public int? FindUserGroupIdByName(string name)
+    {
+        using var cx = _service.GetDbNonProxyContext();
+        var lower = name.ToLower();
+        return cx.UserGroups.AsNoTracking()
+            .Where(x => x.Name.ToLower() == lower)
+            .Select(x => (int?)x.Id)
+            .FirstOrDefault();
+    }
+
+    public int GetDefaultUserGroupId()
+    {
+        using var cx = _service.GetDbNonProxyContext();
+        var groupId = cx.UserGroups.AsNoTracking().Where(x => x.IsDefault).Select(x => (int?)x.Id).FirstOrDefault();
+        return groupId ??
+               throw new InvalidOperationException("Gizmo has no default user group. Mark one user group as default.");
+    }
+
+    public void SetUserGroup(int id, int userGroupId) => _service.UserGroupSet(id, userGroupId);
+
     private static IQueryable<UserMember> ManagedUsers(GizmoDbContext cx, int linkId) =>
         cx.UsersMember.AsNoTracking().Where(x =>
             !x.IsDeleted && cx.UserAttribute.Any(a => a.UserId == x.Id && a.AttributeId == linkId));
@@ -210,6 +238,7 @@ internal sealed class GizmoV2UserStore : IGizmoUserStore
             LastName = user.LastName,
             MobilePhone = user.MobilePhone,
             IsDisabled = user.IsDisabled,
+            UserGroupId = user.UserGroupId,
             CreatedTime = user.CreatedTime,
             ModifiedTime = user.ModifiedTime,
         };
@@ -222,29 +251,42 @@ internal sealed class GizmoV2UserStore : IGizmoUserStore
         return profile;
     }
 
-    private int AttributeId(string name) => AttributeIds.GetOrAdd(name, key =>
+    private int AttributeId(string name)
     {
-        using (var cx = _service.GetDbNonProxyContext())
+        if (_attributeIds.TryGetValue(name, out var cached))
         {
-            var existing = cx.Attributes.AsNoTracking().Where(x => x.Name == key).Select(x => (int?)x.Id)
-                .FirstOrDefault();
-            if (existing is { } id)
-            {
-                return id;
-            }
+            return cached;
         }
 
-        var attribute = new GizmoAttribute { Name = key, FriendlyName = key };
-        _service.AttributeAdd(attribute);
-        _service.LogAdd($"[SCIM] Created Gizmo user attribute '{key}'.", LogCategories.Generic, EventTypes.Information);
-        return attribute.Id;
-    });
+        if (TryFindAttributeId(name) is { } existing)
+        {
+            _attributeIds[name] = existing;
+            return existing;
+        }
 
-    private int DefaultUserGroupId()
+        lock (AttributeCreateLock)
+        {
+            if (TryFindAttributeId(name) is { } createdByOther)
+            {
+                _attributeIds[name] = createdByOther;
+                return createdByOther;
+            }
+
+            var attribute = new GizmoAttribute { Name = name, FriendlyName = name };
+            _service.AttributeAdd(attribute);
+            _service.LogAdd($"[SCIM] Created Gizmo user attribute '{name}'.", LogCategories.Generic,
+                EventTypes.Information);
+            _attributeIds[name] = attribute.Id;
+            return attribute.Id;
+        }
+    }
+
+    private int? TryFindAttributeId(string name)
     {
         using var cx = _service.GetDbNonProxyContext();
-        var groupId = cx.UserGroups.AsNoTracking().Where(x => x.IsDefault).Select(x => (int?)x.Id).FirstOrDefault();
-        return groupId ??
-               throw new InvalidOperationException("Gizmo has no default user group. Mark one user group as default.");
+        return cx.Attributes.AsNoTracking()
+            .Where(x => x.Name == name)
+            .Select(x => (int?)x.Id)
+            .FirstOrDefault();
     }
 }

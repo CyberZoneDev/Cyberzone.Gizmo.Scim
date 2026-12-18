@@ -20,6 +20,10 @@ internal static class ModuleSettings
         Path.GetDirectoryName(typeof(ModuleSettings).Assembly.Location) ?? AppContext.BaseDirectory,
         FileName);
 
+    public static IScimGroupStore GroupStore { get; } = new JsonFileGroupStore(Path.Combine(
+        Path.GetDirectoryName(typeof(ModuleSettings).Assembly.Location) ?? AppContext.BaseDirectory,
+        typeof(ModuleSettings).Assembly.GetName().Name + ".groups.json"));
+
     /// <summary>
     /// Current settings, or null when the settings file is missing or invalid.
     /// </summary>
@@ -38,7 +42,7 @@ internal static class ModuleSettings
                 var writeTime = File.GetLastWriteTimeUtc(FilePath);
                 if (_cached is null || writeTime != _cachedWriteTime)
                 {
-                    _cached = JsonSerializer.Deserialize<ScimSettings>(
+                    var loaded = JsonSerializer.Deserialize<ScimSettings>(
                         File.ReadAllText(FilePath),
                         new JsonSerializerOptions
                         {
@@ -46,6 +50,16 @@ internal static class ModuleSettings
                             AllowTrailingCommas = true,
                             Converters = { new JsonStringEnumConverter() },
                         });
+                    if (loaded is not null)
+                    {
+                        loaded.BearerToken = (loaded.BearerToken ?? string.Empty).Trim();
+                        loaded.PublicBaseUrl = string.IsNullOrWhiteSpace(loaded.PublicBaseUrl)
+                            ? null
+                            : loaded.PublicBaseUrl.Trim();
+                        loaded.Validate();
+                    }
+
+                    _cached = loaded;
                     _cachedWriteTime = writeTime;
                 }
 
