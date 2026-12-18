@@ -51,6 +51,26 @@ The same settings are used by V3, where they are edited in the integration (see 
 | `DeleteMode`           | `Disable`     | What `DELETE` does: `Disable`, or `Delete` (Gizmo soft delete, also removes the profile folder)      |
 | `SetRandomPassword`    | `true`        | Give synced users without a password a random one. `false`: they can log in with any password        |
 
+Example `Cyberzone.Gizmo.Scim.V2.json`:
+
+```json
+{
+  "BearerToken": "change-me-to-a-long-random-string",
+  "LinkAttributeName": "AuthentikId",
+  "AllowedAttributes": ["JuliaId", "DiscordId"],
+  "GroupMappings": [
+    "Staff=2",
+    "7b9a1f20-4c3e-4b8d-9a12-0f1e2d3c4b5a=5",
+    "VIP=VIP Customers",
+    "Gold"
+  ],
+  "PublicBaseUrl": "https://gizmo.example.com/scim/v2",
+  "RejectDuplicateEmail": false,
+  "DeleteMode": "Disable",
+  "SetRandomPassword": true
+}
+```
+
 ## Deploy (Gizmo v3)
 
 Gizmo v3 loads plugins natively: each plugin lives in its own folder under `plugins/`, and its controllers marked
@@ -68,6 +88,31 @@ of type **Cyberzone SCIM**, which the server stores in the database and shows as
    Create only one integration of this type.
 4. Check `GET https://<gizmo>/scim/v2/ServiceProviderConfig` with `Authorization: Bearer <token>`.
    The log has `[SCIM] Endpoint registered at /scim/v2, version ...`. Without an integration the endpoint answers 503.
+
+Example `ConfigJson` stored in the **Cyberzone SCIM** integration (same fields as in the manager UI form):
+
+```json
+{
+  "BearerToken": "change-me-to-a-long-random-string",
+  "LinkAttributeName": "AuthentikId",
+  "AllowedAttributes": "JuliaId, DiscordId",
+  "GroupMappings": "Staff=2; 7b9a1f20-4c3e-4b8d-9a12-0f1e2d3c4b5a=5; VIP=VIP Customers; Gold",
+  "PublicBaseUrl": "https://gizmo.example.com/scim/v2",
+  "RejectDuplicateEmail": false,
+  "DeleteMode": "Disable",
+  "SetRandomPassword": true
+}
+```
+
+Example `POST /api/v3/integrations` payload:
+
+```json
+{
+  "name": "Authentik SCIM",
+  "typeGuid": "95392385-506d-443f-8366-07e3fba15b86",
+  "configJson": "{\"BearerToken\":\"change-me-to-a-long-random-string\",\"LinkAttributeName\":\"AuthentikId\",\"AllowedAttributes\":\"JuliaId, DiscordId\",\"GroupMappings\":\"Staff=2; VIP=VIP Customers; Gold\",\"PublicBaseUrl\":\"https://gizmo.example.com/scim/v2\",\"RejectDuplicateEmail\":false,\"DeleteMode\":\"Disable\",\"SetRandomPassword\":true}"
+}
+```
 
 Differences from v2:
 
