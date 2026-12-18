@@ -18,7 +18,10 @@ Gizmo assemblies are not committed. The V2 and V3 projects reference them from l
 
 1. Copy `Directory.Build.props.user.example` to `Directory.Build.props.user` and set `GizmoV2Dir` and `GizmoV3Dir`
    to the folders that contain `GizmoService.dll` of the v2 server and of the v3 server (the `app` folder of the image).
-2. `dotnet build -c Release` (the solution is `Cyberzone.Gizmo.Scim.slnx`, needs .NET SDK 10 for the V3 project)
+2. `dotnet build -c Release` (the solution is `Cyberzone.Gizmo.Scim.slnx`, needs .NET SDK 10 for the V3 project).
+   To build only one plugin when you do not have both server installs:
+   - `dotnet build src/Cyberzone.Gizmo.Scim.V3/Cyberzone.Gizmo.Scim.V3.csproj -c Release -p:GizmoV3Dir=<path>`
+   - `dotnet build src/Cyberzone.Gizmo.Scim.V2/Cyberzone.Gizmo.Scim.V2.csproj -c Release -p:GizmoV2Dir=<path>`
 3. `dotnet test`
 
 ## Deploy (Gizmo v2)
@@ -33,7 +36,7 @@ controllers to the server's own MVC, so SCIM is served on the web portal port an
 4. In Manager set the plugin scope to **Server only** (otherwise clients and Manager download it too).
    The server keeps it loaded, no extra restart is needed.
 5. Check `GET https://<gizmo>:<port>/scim/v2/ServiceProviderConfig` with `Authorization: Bearer <token>`.
-   The server log has `[SCIM] Endpoint registered at /scim/v2.` on start.
+   The server log has `[SCIM] Endpoint registered at /scim/v2, version ...` on start.
 
 Disabling the plugin in Manager removes the endpoint after the next service restart.
 The settings file is re-read when it changes, no restart needed.
@@ -49,6 +52,7 @@ The same settings are used by V3, where they are edited in the integration (see 
 | `PublicBaseUrl`        | `""`          | External URL of `/scim/v2` behind the proxy, used in `meta.location`. Empty = taken from the request |
 | `RejectDuplicateEmail` | `false`       | `true`: 409 when the email belongs to another user. `false`: user is saved without email             |
 | `DeleteMode`           | `Disable`     | What `DELETE` does: `Disable`, or `Delete` (Gizmo soft delete, also removes the profile folder)      |
+| `ActiveSyncMode`       | `OnlyScim`    | How SCIM `active` maps to Gizmo bans: `OnlyScim` (keeps operator bans), `Full`, or `Ignore`          |
 | `SetRandomPassword`    | `true`        | Give synced users without a password a random one. `false`: they can log in with any password        |
 
 Example `Cyberzone.Gizmo.Scim.V2.json`:
@@ -67,6 +71,7 @@ Example `Cyberzone.Gizmo.Scim.V2.json`:
   "PublicBaseUrl": "https://gizmo.example.com/scim/v2",
   "RejectDuplicateEmail": false,
   "DeleteMode": "Disable",
+  "ActiveSyncMode": "OnlyScim",
   "SetRandomPassword": true
 }
 ```
@@ -100,6 +105,7 @@ Example `ConfigJson` stored in the **Cyberzone SCIM** integration (same fields a
   "PublicBaseUrl": "https://gizmo.example.com/scim/v2",
   "RejectDuplicateEmail": false,
   "DeleteMode": "Disable",
+  "ActiveSyncMode": "OnlyScim",
   "SetRandomPassword": true
 }
 ```
@@ -110,17 +116,23 @@ Example `POST /api/v3/integrations` payload:
 {
   "name": "Authentik SCIM",
   "typeGuid": "95392385-506d-443f-8366-07e3fba15b86",
-  "configJson": "{\"BearerToken\":\"change-me-to-a-long-random-string\",\"LinkAttributeName\":\"AuthentikId\",\"AllowedAttributes\":\"JuliaId, DiscordId\",\"GroupMappings\":\"Staff=2; VIP=VIP Customers; Gold\",\"PublicBaseUrl\":\"https://gizmo.example.com/scim/v2\",\"RejectDuplicateEmail\":false,\"DeleteMode\":\"Disable\",\"SetRandomPassword\":true}"
+  "configJson": "{\"BearerToken\":\"change-me-to-a-long-random-string\",\"LinkAttributeName\":\"AuthentikId\",\"AllowedAttributes\":\"JuliaId, DiscordId\",\"GroupMappings\":\"Staff=2; VIP=VIP Customers; Gold\",\"PublicBaseUrl\":\"https://gizmo.example.com/scim/v2\",\"RejectDuplicateEmail\":false,\"DeleteMode\":\"Disable\",\"ActiveSyncMode\":\"OnlyScim\",\"SetRandomPassword\":true}"
 }
 ```
 
 Differences from v2:
 
 - Deactivation (`active: false`, `DeleteMode: Disable`) is a v3 ban with the note "Deactivated in Authentik (SCIM)",
-  visible in the user's ban history; activation is an unban.
+  visible in the user's ban history; activation is an unban. In `ActiveSyncMode: OnlyScim` (default), v3 checks the
+  latest `UserDisableEntries` row so bans created by club operators or external services (such as booking) are never
+  removed by SCIM.
 - Users without a password can log in to v3 only with an empty password (v2 accepted any), so `SetRandomPassword`
   still matters.
 - The database can be PostgreSQL; name lookups are case-insensitive in both databases.
+- Group memberships are persisted in `<mount>/plugins-data/<integration PublicId>/scim-groups.json`, so they survive
+  container upgrades as long as `/app/mount` (or `MOUNT_POINT`) is persistent.
+- Disabling or deleting the integration in Manager does not clear the in-memory token until the next server restart.
+  To disable the endpoint immediately without a restart, clear `BearerToken` and save the integration config (returns 503).
 
 ## Authentik
 
@@ -152,11 +164,16 @@ Each name must be listed in `AllowedAttributes`. An allowed attribute missing fr
 - New users get the default user group (`IsDefault`). When `GroupMappings` is configured, membership in pushed
   SCIM `/Groups` updates the customer's Gizmo `UserGroup` in rule priority order (first match wins; source matches
   Authentik group `displayName` or `externalId` UUID, target matches Gizmo `UserGroup.Id` or `Name`); removing all
-  mapped groups moves the customer back to Gizmo's default user group (`IsDefault`). Group memberships are stored
-  in `plugins-data/<integration PublicId>/scim-groups.json` (v3) or `Cyberzone.Gizmo.Scim.V2.groups.json` (v2).
+  mapped groups moves the customer back to Gizmo's default user group (`IsDefault`). If a matched rule points to a
+  Gizmo group that does not exist, a warning is logged and the user's current group is kept. Group memberships are
+  stored in `plugins-data/<integration PublicId>/scim-groups.json` (v3) or `Cyberzone.Gizmo.Scim.V2.groups.json` (v2).
   When `GroupMappings` is empty, user groups are never changed after creation. After editing `GroupMappings` (or
   upgrading from an earlier version without group sync), run a sync on the Authentik SCIM provider to apply the
   rules to existing users.
+- Attribute names in `LinkAttributeName` and `AllowedAttributes` cannot contain whitespace and are limited to 45
+  characters (Gizmo `Attribute.Name` constraint). Target group names in `GroupMappings` are also limited to 45
+  characters. Invalid settings do not prevent Gizmo from starting; SCIM requests return `500` with the validation
+  error until fixed.
 - `userName` is corrected to Gizmo rules: max 30 chars, no spaces or `\ / : * ? " < > |`, no trailing dot,
   no reserved Windows names. Taken names get `_2`, `_3`, ...
 - Gizmo lets a customer without a password log in with any password. With `SetRandomPassword` the plugin sets
@@ -164,9 +181,37 @@ Each name must be listed in `AllowedAttributes`. An allowed attribute missing fr
   Passwords are never synced from Authentik.
 - Synced fields: userName, name.givenName, name.familyName, primary email, mobile phone, active, allowed attributes,
   and user group (when `GroupMappings` is set). Everything else (balance, notes, address, ...) is left as is.
+- `ActiveSyncMode` controls how SCIM `active` affects Gizmo bans on `POST`/`PUT`/`PATCH`:
+  - `OnlyScim` (default): `active: false` bans an active user; `active: true` unbans only a ban created by SCIM
+    (operator/external bans are kept intact, and `GET /Users` reports `active: true` for operator-banned users so
+    Authentik does not repeatedly try to unban them).
+  - `Full`: `active` mirrors Gizmo `IsDisabled` directly (`active: true` unbans any ban).
+  - `Ignore`: SCIM user sync (`POST`/`PUT`/`PATCH`) never touches ban status (note: `DELETE` with `DeleteMode: Disable`
+    still disables the user, and a later `POST` will not re-enable them automatically in `Ignore` mode).
 - `DELETE /Users/{id}` disables the user (`DeleteMode: Disable`) or soft-deletes it (`DeleteMode: Delete`).
   Gizmo removes the profile folder of a deleted user from disk, and undelete does not bring it back.
   Authentik also sends `DELETE` when a user just leaves the provider's scope, so a scope mistake deletes many users.
 - Writes go through the same `Service` methods as the operator console (`UserCreate`, `UserUpdate`, `UserDisable`, ...),
   so server events and profile folder moves happen as usual. In v3 disabling uses ban/unban and group changes use
   `UserGroupSetAsync` of `IUsersService`.
+
+## Endpoints & troubleshooting
+
+Exposed SCIM 2.0 routes (all require `Authorization: Bearer <BearerToken>`):
+
+- `GET /scim/v2/ServiceProviderConfig`, `GET /scim/v2/ResourceTypes`, `GET /scim/v2/Schemas`
+- `GET/POST /scim/v2/Users`, `GET/PUT/PATCH/DELETE /scim/v2/Users/{id}`
+- `GET/POST /scim/v2/Groups`, `GET/PUT/PATCH/DELETE /scim/v2/Groups/{id}`
+
+Common status codes:
+
+- `401` — missing or invalid `BearerToken`
+- `409` — duplicate email when `RejectDuplicateEmail` is `true`
+- `503` — `BearerToken` is empty or the v3 integration has not been created yet (or server was not restarted after creating it)
+- `500` — invalid plugin settings (detail message explains which key failed) or Gizmo database error
+
+All plugin messages are prefixed with `[SCIM]` in the Gizmo server log and the Manager event log.
+
+## License
+
+Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
