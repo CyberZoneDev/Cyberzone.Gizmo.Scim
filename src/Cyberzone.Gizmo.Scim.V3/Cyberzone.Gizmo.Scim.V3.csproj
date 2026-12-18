@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Cyberzone.Gizmo.Scim.V3</RootNamespace>
+    <AssemblyName>Cyberzone.Gizmo.Scim.V3</AssemblyName>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <!-- The server requires exactly one DLL in plugins\<folder>\; everything else comes from the host. -->
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- Version conflicts come from Gizmo server references (Private=false), not shipped with the module. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!-- Shared SCIM logic is compiled in: the plugin folder must contain a single DLL. -->
+  <ItemGroup>
+    <Compile Include="..\Cyberzone.Gizmo.Scim.Core\**\*.cs" Exclude="..\Cyberzone.Gizmo.Scim.Core\obj\**;..\Cyberzone.Gizmo.Scim.Core\bin\**" LinkBase="Core" />
+  </ItemGroup>
+
+  <!-- Gizmo server assemblies, referenced from a local install (see Directory.Build.props.user.example). -->
+  <ItemGroup>
+    <Reference Include="GizmoService">
+      <HintPath>$(GizmoV3Dir)\GizmoService.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Gizmo.Shared">
+      <HintPath>$(GizmoV3Dir)\Gizmo.Shared.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Gizmo.DAL">
+      <HintPath>$(GizmoV3Dir)\Gizmo.DAL.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Gizmo.DAL.Entities">
+      <HintPath>$(GizmoV3Dir)\Gizmo.DAL.Entities.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Gizmo.Web.Api.Models">
+      <HintPath>$(GizmoV3Dir)\Gizmo.Web.Api.Models.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="DataInterfaces">
+      <HintPath>$(GizmoV3Dir)\DataInterfaces.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharedLib">
+      <HintPath>$(GizmoV3Dir)\SharedLib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Microsoft.EntityFrameworkCore">
+      <HintPath>$(GizmoV3Dir)\Microsoft.EntityFrameworkCore.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Microsoft.EntityFrameworkCore.Abstractions">
+      <HintPath>$(GizmoV3Dir)\Microsoft.EntityFrameworkCore.Abstractions.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CheckGizmoV3Dir" BeforeTargets="ResolveAssemblyReferences" Condition="!Exists('$(GizmoV3Dir)\GizmoService.dll')">
+    <Error Text="GizmoV3Dir is not set or does not contain GizmoService.dll. Copy Directory.Build.props.user.example to Directory.Build.props.user and set the path." />
+  </Target>
+
+</Project>

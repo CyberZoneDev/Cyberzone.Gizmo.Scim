@@ -2,5 +2,7 @@
   <PropertyGroup>
     <!-- Folder that contains GizmoService.dll of the Gizmo v2 server -->
     <GizmoV2Dir>X:\Gizmo Server</GizmoV2Dir>
+    <!-- Folder that contains GizmoService.dll of the Gizmo v3 server (the app folder of the container image) -->
+    <GizmoV3Dir>X:\Gizmo v3</GizmoV3Dir>
   </PropertyGroup>
 </Project>

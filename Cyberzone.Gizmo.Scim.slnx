@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Cyberzone.Gizmo.Scim.Core/Cyberzone.Gizmo.Scim.Core.csproj" />
     <Project Path="src/Cyberzone.Gizmo.Scim.V2/Cyberzone.Gizmo.Scim.V2.csproj" />
+    <Project Path="src/Cyberzone.Gizmo.Scim.V3/Cyberzone.Gizmo.Scim.V3.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Cyberzone.Gizmo.Scim.Core.Tests/Cyberzone.Gizmo.Scim.Core.Tests.csproj" />
